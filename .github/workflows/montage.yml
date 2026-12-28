@@ -1,0 +1,71 @@
+name: Montage
+
+on: workflow_dispatch
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - name: Créer la vidéo
+        run: |
+          cat > montage.py <<'PY'
+          import glob, subprocess, textwrap
+
+          TEXTES = [
+              "Dans mon village, il n'y a pas d'électricité. Pourtant, chaque nuit, une lumière s'allume.",
+              "Elle vient de la maison des Rakoto. Personne n'y vit depuis dix ans.",
+              "Les anciens disent de ne pas regarder. Moi, j'ai regardé.",
+              "Ce soir, j'y suis allée. La porte était déjà ouverte.",
+              "À l'intérieur, une lampe. Encore chaude. Et une enveloppe.",
+              "Sur l'enveloppe, il y avait mon nom.",
+              "Et la lettre était datée de demain.",
+          ]
+          FPS = 25
+
+          def run(*a):
+              subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
+
+          audios = [f for e in ("wav", "mp3", "m4a", "ogg") for f in glob.glob("*." + e)]
+          if len(audios) != 1:
+              raise SystemExit(f"Il faut exactement un fichier audio, trouvé : {audios}")
+          audio = audios[0]
+          duree = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                        "format=duration", "-of", "csv=p=0", audio]))
+
+          total = sum(map(len, TEXTES))
+          fins, cumul = [], 0
+          for t in TEXTES:
+              cumul += len(t)
+              fins.append(duree * cumul / total)
+
+          def temps(s):
+              ms = round(s * 1000)
+              return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+
+          debut, image_debut, srt = 0.0, 0, ""
+          with open("liste.txt", "w") as liste:
+              for i, (t, fin) in enumerate(zip(TEXTES, fins), 1):
+                  n = round(fin * FPS) - image_debut
+                  image_debut += n
+                  run("-i", f"image{i}.png", "-vf",
+                      "scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,"
+                      "zoompan=z='min(zoom+0.0008,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                      f":d={n}:s=720x1280:fps={FPS}",
+                      "-frames:v", str(n), "-pix_fmt", "yuv420p", f"scene{i}.mp4")
+                  liste.write(f"file 'scene{i}.mp4'\n")
+                  srt += f"{i}\n{temps(debut)} --> {temps(fin)}\n{textwrap.fill(t, 30)}\n\n"
+                  debut = fin
+          open("sous-titres.srt", "w", encoding="utf-8").write(srt)
+
+          run("-f", "concat", "-safe", "0", "-i", "liste.txt", "-i", audio, "-vf",
+              "subtitles=sous-titres.srt:force_style='FontName=DejaVu Sans,FontSize=11,Bold=1,Outline=2,MarginV=50'",
+              "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "episode1.mp4")
+          PY
+          python3 montage.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: episode1
+          path: episode1.mp4
