@@ -6,19 +6,27 @@ MIORA = "Miora, a 17-year-old Malagasy girl, short curly black hair, mustard yel
 EPISODE1 = ("Dans un village sans électricité, une lumière s'allume chaque nuit dans la maison des Rakoto, "
             "vide depuis dix ans. Miora y entre, trouve une lampe encore chaude et une lettre à son nom, datée de demain.")
 
-def gemini(modele, corps):
-    req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{modele}:generateContent",
-        json.dumps(corps).encode(),
-        {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
-    for essai in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=300) as r:
-                return json.load(r)["candidates"][0]["content"]["parts"]
-        except urllib.error.HTTPError as e:
-            if essai == 2 or e.code not in (429, 500, 503):
-                raise SystemExit(f"Erreur Gemini {e.code} : {e.read().decode()[:500]}")
-            time.sleep(40)
+def gemini(modeles, corps):
+    erreur = ""
+    for tour in range(5):
+        for modele in modeles:  # si un modèle est surchargé, on essaie le suivant
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{modele}:generateContent",
+                json.dumps(corps).encode(),
+                {"Content-Type": "application/json", "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+            try:
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    parts = json.load(r)["candidates"][0]["content"]["parts"]
+                print("Modèle utilisé :", modele)
+                return parts
+            except urllib.error.HTTPError as e:
+                erreur = f"{modele} : {e.code} {e.read().decode()[:300]}"
+            except (urllib.error.URLError, TimeoutError) as e:
+                erreur = f"{modele} : {e}"
+            print("Échec :", erreur, flush=True)
+        if tour < 4:
+            time.sleep(90)
+    raise SystemExit(f"Gemini indisponible. Dernière erreur : {erreur}")
 
 def scenario():
     avant = [f"Épisode 1 : {EPISODE1}"]
@@ -35,7 +43,7 @@ def scenario():
         '{"titre": "...", "description": "...", "scenes": [{"texte": "phrase dite en français", '
         '"image": "visual description in English, no visible text", "miora": true}]}. '
         '"miora" vaut true seulement si Miora est visible.')
-    parts = gemini("gemini-3.8-flash", {"contents": [{"parts": [{"text": demande}]}],
+    parts = gemini(["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"], {"contents": [{"parts": [{"text": demande}]}],
                    "generationConfig": {"responseMimeType": "application/json"}})
     ep = json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
     if len(ep["scenes"]) != 7:
@@ -60,7 +68,7 @@ def ffmpeg(*a):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *a], check=True)
 
 def voix(textes):
-    parts = gemini("gemini-3.8-flash-tts", {
+    parts = gemini(["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"], {
         "contents": [{"parts": [{"text": "Lis d'une voix calme et mystérieuse : " + " ".join(textes)}]}],
         "generationConfig": {"responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}}})
